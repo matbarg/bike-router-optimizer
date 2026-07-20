@@ -31,6 +31,7 @@ import ipywidgets as widgets
 from IPython.display import HTML, display
 from geopy.distance import geodesic
 from shapely.geometry import Point
+from scipy.stats import qmc
 
 # %% [markdown]
 # # 2. Configuration
@@ -38,8 +39,8 @@ from shapely.geometry import Point
 # %%
 RANDOM_SEED = 42
 
-OD_PAIRS_COUNT = 10
-ROUTES_PER_OD = 50
+OD_PAIRS_COUNT = 30
+ROUTES_PER_OD = 300
 
 THETA_MIN = 0.2
 THETA_MAX = 2.0
@@ -105,50 +106,13 @@ def export_plot(fig, filename, pdf=True):
     print(f"Exported plot: {plot_path}")
 
 def export_map(folium_map, filename):
-    """Export a folium map to PNG using Selenium."""
+    """Export a folium map to HTML."""
     if not ENABLE_EXPORTS:
         return
     
-    import tempfile
-    import time
-    
-    html_path = MAPS_DIR / f"{filename}_temp.html"
-    png_path = MAPS_DIR / f"{filename}.png"
-    
-    try:
-        from selenium import webdriver
-        from selenium.webdriver.common.by import By
-        from selenium.webdriver.chrome.service import Service
-        from selenium.webdriver.chrome.options import Options
-        from webdriver_manager.chrome import ChromeDriverManager
-        
-        folium_map.save(str(html_path))
-        
-        chrome_options = Options()
-        chrome_options.add_argument("--headless")
-        chrome_options.add_argument("--no-sandbox")
-        chrome_options.add_argument("--disable-dev-shm-usage")
-        chrome_options.add_argument("--window-size=1920,1080")
-        
-        service = Service(ChromeDriverManager().install())
-        driver = webdriver.Chrome(service=service, options=chrome_options)
-        
-        driver.get(f"file://{html_path.absolute()}")
-        time.sleep(3)
-        
-        driver.save_screenshot(str(png_path))
-        driver.quit()
-        
-        html_path.unlink()
-        print(f"Exported map (PNG): {png_path}")
-        
-    except ImportError as e:
-        print(f"Selenium/webdriver-manager not installed: {e}")
-        print(f"Install with: pip install selenium webdriver-manager")
-        html_path.unlink()
-    except Exception as e:
-        print(f"Error exporting map to PNG: {e}")
-        html_path.unlink()
+    map_path = MAPS_DIR / f"{filename}.html"
+    folium_map.save(str(map_path))
+    print(f"Exported map (HTML): {map_path}")
 
 def export_table(df, table_name, include_csv=True, include_latex=True):
     """Export a DataFrame to CSV and LaTeX formats."""
@@ -170,7 +134,7 @@ def export_table(df, table_name, include_csv=True, include_latex=True):
 random.seed(RANDOM_SEED)
 np.random.seed(RANDOM_SEED)
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # # 3. Defining the Trips
 
 # %% [markdown]
@@ -375,7 +339,7 @@ od_distance_summary_df
 export_table(od_distance_summary_df, "03_od_distance_summary")
 
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # ## 3.3 Showing the Trips on the Map
 
 # %% jupyter={"source_hidden": true}
@@ -530,6 +494,7 @@ def sample_theta(theta_min=THETA_MIN, theta_max=THETA_MAX):
     )
 
 
+# %%
 def generate_theta_samples(count):
     """Generate theta vectors used for all OD pairs."""
     rows = []
@@ -546,9 +511,50 @@ def generate_theta_samples(count):
 
 
 # %%
-theta_samples_df = generate_theta_samples(ROUTES_PER_OD)
+def generate_theta_samples_lhs(count, theta_min, theta_max, seed):
+    """
+    Generate routing preference vectors using Latin Hypercube Sampling.
 
-theta_samples_df.head()
+    Each parameter is sampled within [theta_min, theta_max].
+    The same sampled parameter vectors can then be reused for all OD pairs.
+    """
+    n_parameters = len(PARAMETER_COLUMNS)
+
+    sampler = qmc.LatinHypercube(
+        d=n_parameters,
+        seed=seed,
+    )
+
+    # Samples in the unit hypercube [0, 1]^d
+    unit_samples = sampler.random(n=count)
+
+    # Scale samples to [theta_min, theta_max]^d
+    scaled_samples = qmc.scale(
+        unit_samples,
+        l_bounds=[theta_min] * n_parameters,
+        u_bounds=[theta_max] * n_parameters,
+    )
+
+    theta_samples_df = pd.DataFrame(
+        scaled_samples,
+        columns=PARAMETER_COLUMNS,
+    )
+
+    theta_samples_df.insert(0, "sample_id", range(count))
+
+    return theta_samples_df
+
+
+# %%
+#theta_samples_df = generate_theta_samples(ROUTES_PER_OD)
+theta_samples_df = generate_theta_samples_lhs(
+    count=ROUTES_PER_OD,
+    theta_min=THETA_MIN,
+    theta_max=THETA_MAX,
+    seed=RANDOM_SEED,
+)
+
+theta_samples_df
 
 
 # %% [markdown]
@@ -635,7 +641,7 @@ def get_route(origin, destination, theta):
     return response.json()
 
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # ## 4.4 Route Generation
 
 # %%
@@ -723,7 +729,7 @@ for od_id, od_pair in enumerate(od_pairs):
     except Exception as error:
         print(f"Failed OD {od_id}: {error}")
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # # 5. Result Tables
 
 # %%
@@ -915,8 +921,8 @@ def plot_all_routes_for_od(
     route_map = folium.Map(
         location=first_coordinates[0],
         zoom_start=13,
-        width=width,
-        height=height,
+        #width=width,
+        #height=height,
     )
 
     sampled_routes_df = od_routes_df[
@@ -1194,7 +1200,7 @@ def show_od_summary(od_id, top_n=20):
 #)
 
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # ### 6.1.2 Single Route Summary
 #
 # This section shows one generated route.
@@ -1203,6 +1209,11 @@ def show_od_summary(od_id, top_n=20):
 #
 # 1. A table with simple route metrics.
 # 2. A stacked percentage bar plot where each feature group is one horizontal bar.
+
+# %% [markdown]
+# 6.1.3 L1 Distance
+
+# %%
 
 # %%
 def plot_single_route_on_map(route_records_df, od_id, sample_id, width="500px", height="350px"):
@@ -1567,7 +1578,7 @@ def select_route_by_feature_share(
 #    sample_id=sample_id
 #)
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ## 6.2 Route Data Evaluation
 
 # %% [markdown]
@@ -1657,7 +1668,7 @@ feature_variability_summary_df.head(50).round(3)
 # %% [markdown]
 # ### 6.2.2 Trips Ranked by Overall Mean Feture Range
 
-# %% jupyter={"source_hidden": true}
+# %%
 def od_variability_ranking_by_feature_ranges(features_df, routes_df):
     """Rank OD pairs by their overall feature variability.
 
@@ -1793,10 +1804,10 @@ for _, row in selected_ods_df.iterrows():
     )
 
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ## 6.3 Persona Scoring
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.3.1 Helpers
 
 # %%
@@ -2320,12 +2331,13 @@ for od_id in selected_od_ids:
     display(HTML(f"<h3>OD {od_id}</h3>"))
     display(selected_sample_ids_by_persona)
 
-    display(
-        plot_all_routes_for_od(
-            route_records_df=route_records_df,
-            od_id=od_id,
-            highlight_sample_ids=highlight_sample_ids,
-            route_weight=5,
-            show_baseline=False,
-        )
+    route_map = plot_all_routes_for_od(
+        route_records_df=route_records_df,
+        od_id=od_id,
+        highlight_sample_ids=highlight_sample_ids,
+        route_weight=5,
+        show_baseline=False,
     )
+
+    export_map(route_map, f"best_scored_routes_od{od_id}")
+    display(route_map)
