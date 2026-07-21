@@ -39,8 +39,8 @@ from scipy.stats import qmc
 # %%
 RANDOM_SEED = 42
 
-OD_PAIRS_COUNT = 30
-ROUTES_PER_OD = 300
+OD_PAIRS_COUNT = 10
+ROUTES_PER_OD = 100
 
 THETA_MIN = 0.2
 THETA_MAX = 2.0
@@ -49,7 +49,7 @@ BASE_SAMPLE_ID = -1
 
 API_URL = "http://localhost:8080/api/route"
 
-EXAMPLE_OD_ID = 10
+EXAMPLE_OD_ID = 1
 EXAMPLE_SAMPLE_ID = BASE_SAMPLE_ID
 
 OD_DISTANCE_GROUPS = [
@@ -96,39 +96,43 @@ TABLES_DIR.mkdir(exist_ok=True)
 
 ENABLE_EXPORTS = True
 
+
 def export_plot(fig, filename, pdf=True):
     """Export a matplotlib figure to PDF."""
     if not ENABLE_EXPORTS:
         return
-    
+
     plot_path = PLOTS_DIR / f"{filename}.pdf"
     fig.savefig(plot_path, format="pdf", bbox_inches="tight", dpi=300)
     print(f"Exported plot: {plot_path}")
+
 
 def export_map(folium_map, filename):
     """Export a folium map to HTML."""
     if not ENABLE_EXPORTS:
         return
-    
+
     map_path = MAPS_DIR / f"{filename}.html"
     folium_map.save(str(map_path))
     print(f"Exported map (HTML): {map_path}")
+
 
 def export_table(df, table_name, include_csv=True, include_latex=True):
     """Export a DataFrame to CSV and LaTeX formats."""
     if not ENABLE_EXPORTS:
         return
-    
+
     if include_csv:
         csv_path = TABLES_DIR / f"{table_name}.csv"
         df.to_csv(csv_path, index=False)
         print(f"Exported table (CSV): {csv_path}")
-    
+
     if include_latex:
         latex_path = TABLES_DIR / f"{table_name}.tex"
         with open(latex_path, "w") as f:
             f.write(df.to_latex(index=False))
         print(f"Exported table (LaTeX): {latex_path}")
+
 
 # %%
 random.seed(RANDOM_SEED)
@@ -168,6 +172,8 @@ vienna_map
 
 # %%
 export_map(vienna_map, "01_vienna_boundaries")
+
+
 # ## 3.2 Trip Sampling
 
 # %% jupyter={"source_hidden": true}
@@ -220,9 +226,9 @@ def distance_group_counts(distance_groups, total_count):
 
 
 def sample_od_pair_for_distance_group(
-    polygon,
-    distance_group,
-    max_attempts=1000,
+        polygon,
+        distance_group,
+        max_attempts=1000,
 ):
     """Sample one origin-destination pair within a fixed distance group."""
     for _ in range(max_attempts):
@@ -262,9 +268,9 @@ def sample_od_pair_for_distance_group(
 
 
 def generate_od_pairs_stratified(
-    polygon,
-    count,
-    distance_groups,
+        polygon,
+        count,
+        distance_groups,
 ):
     """Generate OD pairs with exact counts per distance group."""
     od_pairs = []
@@ -302,7 +308,6 @@ od_pairs = generate_od_pairs_stratified(
 
 len(od_pairs)
 
-
 # %%
 od_pairs_df = pd.DataFrame([
     {
@@ -318,7 +323,6 @@ od_pairs_df
 # %%
 export_table(od_pairs_df, "02_od_pairs")
 
-
 # %%
 od_distance_summary_df = (
     od_pairs_df["distance_group"]
@@ -329,15 +333,14 @@ od_distance_summary_df = (
 )
 
 od_distance_summary_df["share"] = (
-    od_distance_summary_df["count"]
-    / len(od_pairs_df)
+        od_distance_summary_df["count"]
+        / len(od_pairs_df)
 )
 
 od_distance_summary_df
 
 # %%
 export_table(od_distance_summary_df, "03_od_distance_summary")
-
 
 # %% [markdown]
 # ## 3.3 Showing the Trips on the Map
@@ -474,6 +477,7 @@ def route_params(
 BASE_THETA = route_params()
 PARAMETER_COLUMNS = list(BASE_THETA.keys())
 
+
 def sample_theta(theta_min=THETA_MIN, theta_max=THETA_MAX):
     """Sample one random routing preference vector."""
     return route_params(
@@ -546,7 +550,7 @@ def generate_theta_samples_lhs(count, theta_min, theta_max, seed):
 
 
 # %%
-#theta_samples_df = generate_theta_samples(ROUTES_PER_OD)
+# theta_samples_df = generate_theta_samples(ROUTES_PER_OD)
 theta_samples_df = generate_theta_samples_lhs(
     count=ROUTES_PER_OD,
     theta_min=THETA_MIN,
@@ -895,7 +899,7 @@ def plot_all_routes_for_od(
     """
     od_routes_df = route_records_df[
         route_records_df["od_id"] == od_id
-    ].copy()
+        ].copy()
 
     if od_routes_df.empty:
         raise ValueError(f"No routes found for OD {od_id}")
@@ -921,8 +925,8 @@ def plot_all_routes_for_od(
     route_map = folium.Map(
         location=first_coordinates[0],
         zoom_start=13,
-        #width=width,
-        #height=height,
+        # width=width,
+        # height=height,
     )
 
     sampled_routes_df = od_routes_df[
@@ -983,7 +987,7 @@ def plot_all_routes_for_od(
     for i, highlight_sample_id in enumerate(highlight_sample_ids):
         highlight_row = sampled_routes_df[
             sampled_routes_df["sample_id"] == highlight_sample_id
-        ]
+            ]
 
         if highlight_row.empty:
             raise ValueError(
@@ -1194,13 +1198,14 @@ def show_od_summary(od_id, top_n=20):
     export_map(route_map, f"summary_od{od_id}_all_routes")
     display(route_map)
 
-#show_od_summary(
+
+# show_od_summary(
 #    od_id=16,
 #    top_n=20,
-#)
+# )
 
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.1.2 Single Route Summary
 #
 # This section shows one generated route.
@@ -1210,10 +1215,109 @@ def show_od_summary(od_id, top_n=20):
 # 1. A table with simple route metrics.
 # 2. A stacked percentage bar plot where each feature group is one horizontal bar.
 
-# %% [markdown]
-# 6.1.3 L1 Distance
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# ### 6.1.3 L1 Distance
 
 # %%
+def build_l1_feature_matrix(features_df):
+    """Create one feature-share vector for every generated route.
+
+    Rows are identified by OD and sample ID. Columns represent individual
+    feature values. Feature values that are absent from a route are set to 0.
+    """
+    return features_df.pivot_table(
+        index=["od_id", "sample_id"],
+        columns=["feature_group", "feature_value"],
+        values="share",
+        aggfunc="sum",
+        fill_value=0,
+    )
+
+
+def add_l1_distance_to_baseline(features_df, routes_df):
+    """Calculate each sampled route's L1 distance to its trip's baseline.
+
+    The normalized distance divides the raw L1 distance by twice the number
+    of feature groups. It therefore ranges from 0 to 1 when every feature
+    group is a composition whose shares sum to 1.
+    """
+    feature_matrix = build_l1_feature_matrix(features_df)
+    feature_group_count = features_df["feature_group"].nunique()
+
+    if feature_group_count == 0:
+        raise ValueError("Cannot calculate L1 distance without feature groups.")
+
+    rows = []
+
+    for od_id, od_routes_df in routes_df.groupby("od_id"):
+        baseline_rows = od_routes_df[od_routes_df["is_baseline"]]
+
+        if len(baseline_rows) != 1:
+            raise ValueError(
+                f"Expected exactly one baseline route for OD {od_id}, "
+                f"found {len(baseline_rows)}."
+            )
+
+        baseline_sample_id = baseline_rows["sample_id"].iloc[0]
+        baseline_key = (od_id, baseline_sample_id)
+
+        if baseline_key not in feature_matrix.index:
+            raise ValueError(f"Missing baseline feature vector for OD {od_id}.")
+
+        baseline_features = feature_matrix.loc[baseline_key]
+        sampled_routes_df = od_routes_df[~od_routes_df["is_baseline"]]
+
+        for _, route_row in sampled_routes_df.iterrows():
+            sample_id = route_row["sample_id"]
+            route_key = (od_id, sample_id)
+
+            if route_key not in feature_matrix.index:
+                raise ValueError(
+                    f"Missing feature vector for OD {od_id}, sample {sample_id}."
+                )
+
+            sample_features = feature_matrix.loc[route_key]
+            l1_distance = (sample_features - baseline_features).abs().sum()
+
+            rows.append({
+                "od_id": od_id,
+                "sample_id": sample_id,
+                "baseline_sample_id": baseline_sample_id,
+                "l1_distance_to_baseline": l1_distance,
+                "normalized_l1_distance_to_baseline": (
+                        l1_distance / (2 * feature_group_count)
+                ),
+            })
+
+    return pd.DataFrame(rows)
+
+
+def rank_trips_by_mean_l1_distance(route_l1_df):
+    """Rank trips by sampled routes' mean L1 distance to the baseline."""
+    ranking_df = (
+        route_l1_df
+        .groupby("od_id")
+        .agg(
+            # mean_l1_distance_to_baseline=("l1_distance_to_baseline","mean",),
+            # median_l1_distance_to_baseline=("l1_distance_to_baseline","median",),
+            # max_l1_distance_to_baseline=("l1_distance_to_baseline","max",),
+            mean_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline", "mean",),
+            median_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline", "median",),
+            # max_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline","max",),
+            # sample_route_count=("sample_id", "count"),
+        )
+        .reset_index()
+        .sort_values(
+            "mean_normalized_l1_distance_to_baseline",
+            ascending=False,
+        )
+        .reset_index(drop=True)
+    )
+
+    ranking_df.insert(0, "rank", ranking_df.index + 1)
+
+    return ranking_df
+
 
 # %%
 def plot_single_route_on_map(route_records_df, od_id, sample_id, width="500px", height="350px"):
@@ -1562,27 +1666,123 @@ def select_route_by_feature_share(
 
 
 # %%
-#sample_id, share = select_route_by_feature_share(
+# sample_id, share = select_route_by_feature_share(
 #    features_df=features_df,
 #    routes_df=routes_df,
 #    od_id=EXAMPLE_OD_ID,
 #    feature_group="average_slope",
 #    feature_value="steep_down",
 #    mode="max",
-#)
+# )
 
-#sample_id, share
+# sample_id, share
 
-#show_route_summary(
+# show_route_summary(
 #    od_id=EXAMPLE_OD_ID,
 #    sample_id=sample_id
-#)
-
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
-# ## 6.2 Route Data Evaluation
+# )
 
 # %% [markdown]
-# ### 6.2.1 Mean Feature Ranges across Trips
+# ## 6.2 Generated Route Behavior Space
+
+# %% [markdown]
+# ### 6.2.1 Example of Generated Routes
+#
+# This map provides an illustrative example of the route behavior generated for
+# one trip. Sampled routes are shown in blue, while the baseline is highlighted
+# in red. Darker segments indicate that multiple routes overlap.
+
+# %%
+example_routes_map = plot_all_routes_for_od(
+    route_records_df=route_records_df,
+    od_id=EXAMPLE_OD_ID,
+)
+
+export_map(
+    example_routes_map,
+    f"06_example_generated_routes_od{EXAMPLE_OD_ID}",
+)
+
+display(example_routes_map)
+
+# %% [markdown]
+# ### 6.2.2 Ranking of Trips by Mean L1 Distance to Baseline
+
+# %%
+route_l1_df = add_l1_distance_to_baseline(
+    features_df=features_df,
+    routes_df=routes_df,
+)
+
+route_l1_df.head().round(3)
+
+# %%
+od_l1_ranking_df = rank_trips_by_mean_l1_distance(
+    route_l1_df=route_l1_df,
+)
+
+od_l1_ranking_df.round(3)
+
+# %%
+export_table(
+    od_l1_ranking_df,
+    "07_trip_ranking_by_l1_distance",
+)
+
+# %%
+top_od = od_l1_ranking_df.head(1)
+middle_od = od_l1_ranking_df.iloc[[len(od_l1_ranking_df) // 2]]
+bottom_od = od_l1_ranking_df.tail(1)
+
+selected_ods_df = pd.concat(
+    [
+        top_od.assign(selection_group="top"),
+        middle_od.assign(selection_group="middle"),
+        bottom_od.assign(selection_group="bottom"),
+    ],
+    ignore_index=True,
+)
+
+selected_ods_summary_df = selected_ods_df[
+    [
+        "selection_group",
+        "rank",
+        "od_id",
+        "mean_normalized_l1_distance_to_baseline",
+        "median_normalized_l1_distance_to_baseline",
+        "max_normalized_l1_distance_to_baseline",
+    ]
+]
+
+selected_ods_summary_df.round(3)
+
+# %%
+export_table(
+    selected_ods_summary_df,
+    "08_selected_trips_by_l1_distance",
+)
+
+selected_od_ids = selected_ods_df["od_id"].tolist()
+
+# %%
+for _, row in selected_ods_df.iterrows():
+    display(
+        HTML(
+            f"<h3>{row['selection_group'].capitalize()} L1 distance "
+            f"Trip {row['od_id']} - rank {row['rank']}/{len(od_l1_ranking_df)}</h3>"
+        )
+    )
+
+    selected_routes_map = plot_all_routes_for_od(
+        route_records_df=route_records_df,
+        od_id=int(row["od_id"]),
+    )
+
+    show_od_summary(od_id=int(row["od_id"]), top_n=20)
+
+
+# %% [markdown]
+# ### 6.2.3 Mean Feature Ranges across Trips
 
 # %% jupyter={"source_hidden": true}
 def feature_variability_across_ods(features_df, routes_df):
@@ -1666,145 +1866,6 @@ feature_variability_summary_df.head(50).round(3)
 
 
 # %% [markdown]
-# ### 6.2.2 Trips Ranked by Overall Mean Feture Range
-
-# %%
-def od_variability_ranking_by_feature_ranges(features_df, routes_df):
-    """Rank OD pairs by their overall feature variability.
-
-    For each OD pair:
-    - each feature value gets a range: max share - min share
-    - missing feature values are treated as 0
-    - the OD score is the mean range across all feature values
-    """
-    rows = []
-
-    for od_id, od_routes_df in routes_df.groupby("od_id"):
-        od_features_df = features_df[
-            features_df["od_id"] == od_id
-            ].copy()
-
-        sample_ids = od_routes_df["sample_id"].tolist()
-
-        wide_df = (
-            od_features_df
-            .pivot_table(
-                index="sample_id",
-                columns=["feature_group", "feature_value"],
-                values="share",
-                aggfunc="sum",
-                fill_value=0,
-            )
-        )
-
-        wide_df = wide_df.reindex(
-            sample_ids,
-            fill_value=0,
-        )
-
-        feature_ranges = wide_df.max(axis=0) - wide_df.min(axis=0)
-
-        rows.append({
-            "od_id": od_id,
-            "mean_feature_range": feature_ranges.mean(),
-            "median_feature_range": feature_ranges.median(),
-            "max_feature_range": feature_ranges.max(),
-            "feature_count": len(feature_ranges),
-        })
-
-    ranking_df = (
-        pd.DataFrame(rows)
-        .sort_values("mean_feature_range", ascending=False)
-        .reset_index(drop=True)
-    )
-
-    ranking_df["rank"] = ranking_df.index + 1
-
-    return ranking_df[
-        [
-            "rank",
-            "od_id",
-            "mean_feature_range",
-            "median_feature_range",
-            "max_feature_range",
-            "feature_count",
-        ]
-    ]
-
-
-# %% jupyter={"source_hidden": true}
-od_range_ranking_df = od_variability_ranking_by_feature_ranges(
-    features_df=features_df,
-    routes_df=routes_df,
-)
-
-od_range_ranking_df.round(3)
-
-# %%
-export_table(od_range_ranking_df, "06_od_variability_ranking")
-
-# %% [markdown]
-# ### 6.2.3 Visualization of Selected Trips
-
-# %%
-top_2_ods = od_range_ranking_df.head(2)
-
-middle_start = len(od_range_ranking_df) // 2 - 1
-middle_2_ods = od_range_ranking_df.iloc[middle_start:middle_start + 2]
-
-bottom_2_ods = od_range_ranking_df.tail(2)
-
-selected_ods_df = pd.concat(
-    [
-        top_2_ods.assign(selection_group="top"),
-        middle_2_ods.assign(selection_group="middle"),
-        bottom_2_ods.assign(selection_group="bottom"),
-    ],
-    ignore_index=True,
-)
-
-selected_ods_df[
-    [
-        "selection_group",
-        "rank",
-        "od_id",
-        "mean_feature_range",
-        "median_feature_range",
-        "max_feature_range",
-    ]
-].round(3)
-
-# %%
-export_table(selected_ods_df[
-    [
-        "selection_group",
-        "rank",
-        "od_id",
-        "mean_feature_range",
-        "median_feature_range",
-        "max_feature_range",
-    ]
-], "07_selected_ods_summary")
-
-selected_od_ids = selected_ods_df["od_id"].tolist()
-
-selected_od_ids
-
-# %%
-for _, row in selected_ods_df.iterrows():
-    display(
-        HTML(
-            f"<h2>{row['selection_group'].capitalize()} variability — rank {row['rank']}/{OD_PAIRS_COUNT}</h2>"
-        )
-    )
-
-    show_od_summary(
-        od_id=int(row["od_id"]),
-        top_n=20,
-    )
-
-
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ## 6.3 Persona Scoring
 
 # %% [markdown] jp-MarkdownHeadingCollapsed=true
@@ -1928,9 +1989,9 @@ def add_baseline_comparison(best_routes_df, scored_df, persona_name):
     )
 
     result_df["relative_time_change_to_base"] = (
-        result_df["route_time_min"]
-        - result_df["base_route_time_min"]
-    ) / result_df["base_route_time_min"]
+                                                        result_df["route_time_min"]
+                                                        - result_df["base_route_time_min"]
+                                                ) / result_df["base_route_time_min"]
 
     return result_df
 
@@ -1990,7 +2051,6 @@ route_feature_matrix_df, feature_columns = build_route_feature_matrix(
     include_baseline=False,
 )
 
-
 # %%
 persona_df, persona_feature_columns = build_route_feature_matrix(
     features_df=features_df,
@@ -1998,7 +2058,8 @@ persona_df, persona_feature_columns = build_route_feature_matrix(
     include_baseline=True,
 )
 
-#persona_df
+
+# persona_df
 
 # %%
 def evaluate_persona(persona_df, persona_name, positive_features, negative_features):
@@ -2064,18 +2125,19 @@ def evaluate_persona(persona_df, persona_name, positive_features, negative_featu
         .sort_values("mean", ascending=False)
     )
 
-    export_table(best_parameter_summary_df.reset_index().rename(columns={"index": "parameter"}), f"persona_{persona_name}_parameter_summary")
+    export_table(best_parameter_summary_df.reset_index().rename(columns={"index": "parameter"}),
+                 f"persona_{persona_name}_parameter_summary")
 
     display(best_parameter_summary_df.round(3))
 
 
 # %%
 def evaluate_persona_time_adjusted(
-    persona_df,
-    persona_name,
-    positive_features,
-    negative_features,
-    max_relative_time_increase=0.40,
+        persona_df,
+        persona_name,
+        positive_features,
+        negative_features,
+        max_relative_time_increase=0.40,
 ):
     """Evaluate persona routes with a maximum allowed time increase.
 
@@ -2106,7 +2168,7 @@ def evaluate_persona_time_adjusted(
     feasible_routes_df = candidate_routes_df[
         candidate_routes_df["relative_time_change_to_base"]
         <= max_relative_time_increase
-    ].copy()
+        ].copy()
 
     best_routes_per_od_df = (
         feasible_routes_df
@@ -2175,11 +2237,13 @@ def evaluate_persona_time_adjusted(
         .sort_values("mean", ascending=False)
     )
 
-    export_table(best_parameter_summary_df.reset_index().rename(columns={"index": "parameter"}), f"persona_{persona_name}_time_adjusted_parameter_summary")
+    export_table(best_parameter_summary_df.reset_index().rename(columns={"index": "parameter"}),
+                 f"persona_{persona_name}_time_adjusted_parameter_summary")
 
     display(best_parameter_summary_df.round(3))
 
     return best_routes_per_od_df
+
 
 # %% [markdown]
 # ### 6.3.2 Safe
@@ -2207,7 +2271,6 @@ evaluate_persona(
     positive_features=SAFE_POSITIVE_FEATURES,
     negative_features=SAFE_NEGATIVE_FEATURES
 )
-
 
 # %%
 best_safe_routes_per_od_df = evaluate_persona_time_adjusted(
@@ -2240,7 +2303,6 @@ evaluate_persona(
     positive_features=COMFORT_POSITIVE_FEATURES,
     negative_features=COMFORT_NEGATIVE_FEATURES
 )
-
 
 # %%
 best_comfort_routes_per_od_df = evaluate_persona_time_adjusted(
@@ -2282,6 +2344,7 @@ best_offroad_routes_per_od_df = evaluate_persona_time_adjusted(
     max_relative_time_increase=0.50,
 )
 
+
 # %% [markdown]
 # ### 6.3.5 Show Persona Routes Across Selected Trips
 
@@ -2297,7 +2360,7 @@ def selected_persona_sample_ids_for_od(od_id, persona_best_route_dfs):
     for persona_name, best_routes_df in persona_best_route_dfs.items():
         selected_row = best_routes_df[
             best_routes_df["od_id"] == od_id
-        ]
+            ]
 
         if selected_row.empty:
             selected_sample_ids[persona_name] = None
