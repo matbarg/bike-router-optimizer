@@ -13,7 +13,7 @@
 #     name: python3
 # ---
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # # 1. Imports
 
 # %%
@@ -33,14 +33,14 @@ from geopy.distance import geodesic
 from shapely.geometry import Point
 from scipy.stats import qmc
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # # 2. Configuration
 
 # %%
-RANDOM_SEED = 42
+RANDOM_SEED = 13
 
-OD_PAIRS_COUNT = 10
-ROUTES_PER_OD = 100
+OD_PAIRS_COUNT = 40
+ROUTES_PER_OD = 300
 
 THETA_MIN = 0.2
 THETA_MAX = 2.0
@@ -429,7 +429,7 @@ od_map
 export_map(od_map, "04_od_pairs_map")
 
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # # 4. Experiment Execution
 #
 # For each OD pair, first the baseline route is requested.
@@ -768,7 +768,170 @@ export_table(dataset_overview.reset_index().rename(columns={0: "value", "index":
 # %% [markdown]
 # ## 6.1 Functions
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
+# ### 6.1.0 L1 Distance
+
+# %%
+def build_l1_feature_matrix(features_df):
+    """Create one feature-share vector for every generated route.
+
+    Rows are identified by OD and sample ID. Columns represent individual
+    feature values. Feature values that are absent from a route are set to 0.
+    """
+    return features_df.pivot_table(
+        index=["od_id", "sample_id"],
+        columns=["feature_group", "feature_value"],
+        values="share",
+        aggfunc="sum",
+        fill_value=0,
+    )
+
+
+def add_l1_distance_to_baseline(features_df, routes_df):
+    """Calculate each sampled route's L1 distance to its trip's baseline.
+
+    The normalized distance divides the raw L1 distance by twice the number
+    of feature groups. It therefore ranges from 0 to 1 when every feature
+    group is a composition whose shares sum to 1.
+    """
+    feature_matrix = build_l1_feature_matrix(features_df)
+    feature_group_count = features_df["feature_group"].nunique()
+
+    if feature_group_count == 0:
+        raise ValueError("Cannot calculate L1 distance without feature groups.")
+
+    rows = []
+
+    for od_id, od_routes_df in routes_df.groupby("od_id"):
+        baseline_rows = od_routes_df[od_routes_df["is_baseline"]]
+
+        if len(baseline_rows) != 1:
+            raise ValueError(
+                f"Expected exactly one baseline route for OD {od_id}, "
+                f"found {len(baseline_rows)}."
+            )
+
+        baseline_sample_id = baseline_rows["sample_id"].iloc[0]
+        baseline_key = (od_id, baseline_sample_id)
+
+        if baseline_key not in feature_matrix.index:
+            raise ValueError(f"Missing baseline feature vector for OD {od_id}.")
+
+        baseline_features = feature_matrix.loc[baseline_key]
+        sampled_routes_df = od_routes_df[~od_routes_df["is_baseline"]]
+
+        for _, route_row in sampled_routes_df.iterrows():
+            sample_id = route_row["sample_id"]
+            route_key = (od_id, sample_id)
+
+            if route_key not in feature_matrix.index:
+                raise ValueError(
+                    f"Missing feature vector for OD {od_id}, sample {sample_id}."
+                )
+
+            sample_features = feature_matrix.loc[route_key]
+            l1_distance = (sample_features - baseline_features).abs().sum()
+
+            rows.append({
+                "od_id": od_id,
+                "sample_id": sample_id,
+                "baseline_sample_id": baseline_sample_id,
+                "l1_distance_to_baseline": l1_distance,
+                "normalized_l1_distance_to_baseline": (
+                        l1_distance / (2 * feature_group_count)
+                ),
+            })
+
+    return pd.DataFrame(rows)
+
+
+def rank_trips_by_mean_l1_distance(route_l1_df):
+    """Rank trips by sampled routes' mean L1 distance to the baseline."""
+    ranking_df = (
+        route_l1_df
+        .groupby("od_id")
+        .agg(
+            # mean_l1_distance_to_baseline=("l1_distance_to_baseline","mean",),
+            # median_l1_distance_to_baseline=("l1_distance_to_baseline","median",),
+            # max_l1_distance_to_baseline=("l1_distance_to_baseline","max",),
+            mean_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline", "mean",),
+            median_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline", "median",),
+            # max_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline","max",),
+            # sample_route_count=("sample_id", "count"),
+        )
+        .reset_index()
+        .sort_values(
+            "mean_normalized_l1_distance_to_baseline",
+            ascending=False,
+        )
+        .reset_index(drop=True)
+    )
+
+    ranking_df.insert(0, "rank", ranking_df.index + 1)
+
+    return ranking_df
+
+
+# %%
+def plot_route_l1_distances_for_trip(route_l1_df, od_id):
+    """Plot each sampled route's normalized L1 distance to the baseline."""
+    trip_l1_df = (
+        route_l1_df[route_l1_df["od_id"] == od_id]
+        .sort_values("normalized_l1_distance_to_baseline")
+        .reset_index(drop=True)
+    )
+
+    if trip_l1_df.empty:
+        raise ValueError(f"No L1-distance results found for trip {od_id}.")
+
+    distances = trip_l1_df["normalized_l1_distance_to_baseline"]
+    route_positions = np.arange(1, len(trip_l1_df) + 1)
+    mean_distance = distances.mean()
+
+    fig, ax = plt.subplots(figsize=(8, 4))
+
+    ax.scatter(
+        route_positions,
+        distances,
+        color="tab:blue",
+        alpha=0.75,
+        s=35,
+        label="Sample route",
+    )
+
+    ax.axhline(
+        mean_distance,
+        color="tab:red",
+        linestyle="--",
+        linewidth=1.5,
+        label=f"Mean: {mean_distance:.3f}",
+    )
+
+    ax.axhline(
+        0,
+        color="black",
+        linewidth=1,
+        label="Baseline",
+    )
+
+    ax.set(
+        title=f"Normalized L1 Distance to Baseline — Trip {od_id}",
+        xlabel="Sample routes ordered by L1 distance",
+        ylabel="Normalized L1 distance",
+        ylim=(-0.02, 1.02),
+    )
+
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend()
+
+    plt.tight_layout()
+    export_plot(fig, f"plot_l1_distances_to_base_route_trip{od_id}")
+    plt.show()
+
+    return trip_l1_df
+
+
+# %% [markdown]
 # ### 6.1.1 Trip Summary
 #
 # This section summarizes all generated routes for one OD pair.
@@ -1198,6 +1361,11 @@ def show_od_summary(od_id, top_n=20):
     export_map(route_map, f"summary_od{od_id}_all_routes")
     display(route_map)
 
+    display(HTML("<h4>L1 distances to base route</h4>"))
+    display(
+        plot_route_l1_distances_for_trip(route_l1_df=route_l1_df, od_id=od_id)
+    )
+
 
 # show_od_summary(
 #    od_id=16,
@@ -1205,7 +1373,7 @@ def show_od_summary(od_id, top_n=20):
 # )
 
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # ### 6.1.2 Single Route Summary
 #
 # This section shows one generated route.
@@ -1214,109 +1382,6 @@ def show_od_summary(od_id, top_n=20):
 #
 # 1. A table with simple route metrics.
 # 2. A stacked percentage bar plot where each feature group is one horizontal bar.
-
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
-# ### 6.1.3 L1 Distance
-
-# %%
-def build_l1_feature_matrix(features_df):
-    """Create one feature-share vector for every generated route.
-
-    Rows are identified by OD and sample ID. Columns represent individual
-    feature values. Feature values that are absent from a route are set to 0.
-    """
-    return features_df.pivot_table(
-        index=["od_id", "sample_id"],
-        columns=["feature_group", "feature_value"],
-        values="share",
-        aggfunc="sum",
-        fill_value=0,
-    )
-
-
-def add_l1_distance_to_baseline(features_df, routes_df):
-    """Calculate each sampled route's L1 distance to its trip's baseline.
-
-    The normalized distance divides the raw L1 distance by twice the number
-    of feature groups. It therefore ranges from 0 to 1 when every feature
-    group is a composition whose shares sum to 1.
-    """
-    feature_matrix = build_l1_feature_matrix(features_df)
-    feature_group_count = features_df["feature_group"].nunique()
-
-    if feature_group_count == 0:
-        raise ValueError("Cannot calculate L1 distance without feature groups.")
-
-    rows = []
-
-    for od_id, od_routes_df in routes_df.groupby("od_id"):
-        baseline_rows = od_routes_df[od_routes_df["is_baseline"]]
-
-        if len(baseline_rows) != 1:
-            raise ValueError(
-                f"Expected exactly one baseline route for OD {od_id}, "
-                f"found {len(baseline_rows)}."
-            )
-
-        baseline_sample_id = baseline_rows["sample_id"].iloc[0]
-        baseline_key = (od_id, baseline_sample_id)
-
-        if baseline_key not in feature_matrix.index:
-            raise ValueError(f"Missing baseline feature vector for OD {od_id}.")
-
-        baseline_features = feature_matrix.loc[baseline_key]
-        sampled_routes_df = od_routes_df[~od_routes_df["is_baseline"]]
-
-        for _, route_row in sampled_routes_df.iterrows():
-            sample_id = route_row["sample_id"]
-            route_key = (od_id, sample_id)
-
-            if route_key not in feature_matrix.index:
-                raise ValueError(
-                    f"Missing feature vector for OD {od_id}, sample {sample_id}."
-                )
-
-            sample_features = feature_matrix.loc[route_key]
-            l1_distance = (sample_features - baseline_features).abs().sum()
-
-            rows.append({
-                "od_id": od_id,
-                "sample_id": sample_id,
-                "baseline_sample_id": baseline_sample_id,
-                "l1_distance_to_baseline": l1_distance,
-                "normalized_l1_distance_to_baseline": (
-                        l1_distance / (2 * feature_group_count)
-                ),
-            })
-
-    return pd.DataFrame(rows)
-
-
-def rank_trips_by_mean_l1_distance(route_l1_df):
-    """Rank trips by sampled routes' mean L1 distance to the baseline."""
-    ranking_df = (
-        route_l1_df
-        .groupby("od_id")
-        .agg(
-            # mean_l1_distance_to_baseline=("l1_distance_to_baseline","mean",),
-            # median_l1_distance_to_baseline=("l1_distance_to_baseline","median",),
-            # max_l1_distance_to_baseline=("l1_distance_to_baseline","max",),
-            mean_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline", "mean",),
-            median_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline", "median",),
-            # max_normalized_l1_distance_to_baseline=("normalized_l1_distance_to_baseline","max",),
-            # sample_route_count=("sample_id", "count"),
-        )
-        .reset_index()
-        .sort_values(
-            "mean_normalized_l1_distance_to_baseline",
-            ascending=False,
-        )
-        .reset_index(drop=True)
-    )
-
-    ranking_df.insert(0, "rank", ranking_df.index + 1)
-
-    return ranking_df
 
 
 # %%
@@ -1685,7 +1750,7 @@ def select_route_by_feature_share(
 # %% [markdown]
 # ## 6.2 Generated Route Behavior Space
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.2.1 Example of Generated Routes
 #
 # This map provides an illustrative example of the route behavior generated for
@@ -1705,7 +1770,7 @@ export_map(
 
 display(example_routes_map)
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.2.2 Ranking of Trips by Mean L1 Distance to Baseline
 
 # %%
@@ -1750,7 +1815,7 @@ selected_ods_summary_df = selected_ods_df[
         "od_id",
         "mean_normalized_l1_distance_to_baseline",
         "median_normalized_l1_distance_to_baseline",
-        #"max_normalized_l1_distance_to_baseline",
+        # "max_normalized_l1_distance_to_baseline",
     ]
 ]
 
@@ -1781,7 +1846,7 @@ for _, row in selected_ods_df.iterrows():
     show_od_summary(od_id=int(row["od_id"]), top_n=20)
 
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.2.3 Mean Feature Ranges across Trips
 
 # %% jupyter={"source_hidden": true}
@@ -2404,3 +2469,9 @@ for od_id in selected_od_ids:
 
     export_map(route_map, f"best_scored_routes_od{od_id}")
     display(route_map)
+
+    # Show detailed summary for each persona route
+    for persona_name, sample_id in selected_sample_ids_by_persona.items():
+        if sample_id is not None:
+            display(HTML(f"<h4>{persona_name.capitalize()} Persona Route</h4>"))
+            show_route_summary(od_id=od_id, sample_id=sample_id)
