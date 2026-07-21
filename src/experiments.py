@@ -1750,7 +1750,7 @@ selected_ods_summary_df = selected_ods_df[
         "od_id",
         "mean_normalized_l1_distance_to_baseline",
         "median_normalized_l1_distance_to_baseline",
-        "max_normalized_l1_distance_to_baseline",
+        #"max_normalized_l1_distance_to_baseline",
     ]
 ]
 
