@@ -79,7 +79,7 @@ OD_DISTANCE_GROUPS = [
     },
 ]
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ## 2.1 Export Configuration
 
 # %%
@@ -765,7 +765,7 @@ export_table(dataset_overview.reset_index().rename(columns={0: "value", "index":
 # %% [markdown]
 # # 6. Evaluations
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ## 6.1 Functions
 
 # %% [markdown]
@@ -1846,7 +1846,7 @@ for _, row in selected_ods_df.iterrows():
     show_od_summary(od_id=int(row["od_id"]), top_n=20)
 
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # ### 6.2.3 Mean Feature Ranges across Trips
 
 # %% jupyter={"source_hidden": true}
@@ -2310,6 +2310,157 @@ def evaluate_persona_time_adjusted(
     return best_routes_per_od_df
 
 
+# %%
+def evaluate_persona_by_aggregated_score(
+        persona_df,
+        persona_name,
+        positive_features,
+        negative_features,
+        max_relative_time_increase=0.40,
+):
+    """Evaluate persona by aggregating scores across all OD pairs per sample.
+
+    For each sample_id, this function:
+    1. Filters routes where relative time increase is within the allowed limit
+    2. Aggregates the persona score across all OD pairs for that sample
+    3. Selects the sample with the highest aggregated score
+
+    This differs from the trip-by-trip approach where we select the best route
+    for each OD pair independently.
+    """
+    scored_df = compute_persona_scores(
+        df=persona_df,
+        persona_name=persona_name,
+        positive_features=positive_features,
+        negative_features=negative_features,
+    )
+
+    candidate_routes_df = scored_df[
+        ~scored_df["is_baseline"]
+    ].copy()
+
+    candidate_routes_df = add_baseline_comparison(
+        best_routes_df=candidate_routes_df,
+        scored_df=scored_df,
+        persona_name=persona_name,
+    )
+
+    # Filter routes that violate the time constraint
+    feasible_routes_df = candidate_routes_df[
+        candidate_routes_df["relative_time_change_to_base"]
+        <= max_relative_time_increase
+    ].copy()
+
+    # Check which samples have routes for all OD pairs
+    all_od_ids = set(scored_df["od_id"].unique())
+    sample_coverage = (
+        feasible_routes_df
+        .groupby("sample_id")["od_id"]
+        .apply(set)
+    )
+
+    # Only keep samples that cover all OD pairs
+    complete_samples = [
+        sample_id for sample_id, od_ids in sample_coverage.items()
+        if od_ids == all_od_ids
+    ]
+
+    complete_feasible_routes_df = feasible_routes_df[
+        feasible_routes_df["sample_id"].isin(complete_samples)
+    ].copy()
+
+    # Aggregate scores by sample_id
+    aggregated_scores = (
+        complete_feasible_routes_df
+        .groupby("sample_id")
+        .agg({
+            f"{persona_name}_score": "mean",
+            "route_time_min": "mean",
+        })
+        .reset_index()
+        .rename(columns={
+            f"{persona_name}_score": f"avg_{persona_name}_score",
+            "route_time_min": "avg_route_time_min",
+        })
+        .sort_values(f"avg_{persona_name}_score", ascending=False)
+    )
+
+    # Select the best sample
+    best_sample_id = aggregated_scores.iloc[0]["sample_id"]
+    best_sample_routes_df = complete_feasible_routes_df[
+        complete_feasible_routes_df["sample_id"] == best_sample_id
+    ].copy()
+
+    best_sample_routes_df = best_sample_routes_df.sort_values("od_id").reset_index(drop=True)
+
+    best_score_per_od_table = best_sample_routes_df[
+        [
+            "od_id",
+            "sample_id",
+            "route_time_min",
+            "relative_time_change_to_base",
+            "base_route_time_min",
+            f"{persona_name}_score",
+            f"base_{persona_name}_score",
+            *PARAMETER_COLUMNS,
+        ]
+    ].copy()
+
+    best_score_per_od_table = best_score_per_od_table.rename(
+        columns={
+            "route_time_min": "route_time",
+            "base_route_time_min": "base_route_time",
+        }
+    )
+
+    export_table(best_score_per_od_table, f"persona_{persona_name}_aggregated_best_routes")
+
+    display(
+        best_score_per_od_table.style.format({
+            "route_time": "{:.2f}",
+            "relative_time_change_to_base": "{:+.0%}",
+            "base_route_time": "{:.2f}",
+            f"{persona_name}_score": "{:.3f}",
+            f"base_{persona_name}_score": "{:.3f}",
+            **{
+                parameter: "{:.3f}"
+                for parameter in PARAMETER_COLUMNS
+            },
+        })
+    )
+
+    print(f"\nAggregated Score Analysis for {persona_name} persona:")
+    print(f"Total unique samples covering all OD pairs: {len(complete_samples)}")
+    print(f"Best sample by aggregated score: {best_sample_id}")
+    print(f"Average {persona_name} score: {aggregated_scores.iloc[0][f'avg_{persona_name}_score']:.4f}")
+    print(f"Average route time: {aggregated_scores.iloc[0]['avg_route_time_min']:.2f} min")
+    print()
+
+    display(
+        aggregated_scores.head(10).rename(columns={
+            f"avg_{persona_name}_score": "Avg Score",
+            "avg_route_time_min": "Avg Route Time (min)"
+        }).style.format({
+            "Avg Score": "{:.4f}",
+            "Avg Route Time (min)": "{:.2f}",
+        })
+    )
+
+    best_parameter_summary_df = (
+        best_sample_routes_df[PARAMETER_COLUMNS]
+        .agg(["mean", "median", "std"])
+        .T
+        .sort_values("mean", ascending=False)
+    )
+
+    export_table(best_parameter_summary_df.reset_index().rename(columns={"index": "parameter"}),
+                 f"persona_{persona_name}_aggregated_parameter_summary")
+
+    display(best_parameter_summary_df.round(3))
+
+    return best_sample_routes_df, aggregated_scores
+
+
 # %% [markdown]
 # ### 6.3.2 Safe
 
@@ -2346,11 +2497,20 @@ best_safe_routes_per_od_df = evaluate_persona_time_adjusted(
     max_relative_time_increase=0.50,
 )
 
-# %% [markdown]
+# %%
+best_safe_routes_by_aggregated_score_df, safe_aggregated_scores = evaluate_persona_by_aggregated_score(
+    persona_df=persona_df,
+    persona_name="safe",
+    positive_features=SAFE_POSITIVE_FEATURES,
+    negative_features=SAFE_NEGATIVE_FEATURES,
+    max_relative_time_increase=0.50,
+)
+
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.3.3 Comfort
 
 
-# %%
+# %% jupyter={"source_hidden": true}
 COMFORT_POSITIVE_FEATURES = [
     "average_slope:moderate_down",
 ]
@@ -2378,7 +2538,7 @@ best_comfort_routes_per_od_df = evaluate_persona_time_adjusted(
     max_relative_time_increase=0.50,
 )
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.3.4 Offroad
 
 
@@ -2410,7 +2570,7 @@ best_offroad_routes_per_od_df = evaluate_persona_time_adjusted(
 )
 
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.3.5 Show Persona Routes Across Selected Trips
 
 
