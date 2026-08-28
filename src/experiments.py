@@ -13,7 +13,7 @@
 #     name: python3
 # ---
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # # 1. Imports
 
 # %%
@@ -1846,7 +1846,7 @@ for _, row in selected_ods_df.iterrows():
     show_od_summary(od_id=int(row["od_id"]), top_n=20)
 
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.2.3 Mean Feature Ranges across Trips
 
 # %% jupyter={"source_hidden": true}
@@ -2311,6 +2311,110 @@ def evaluate_persona_time_adjusted(
 
 
 # %%
+def plot_persona_scores_per_trip(
+        persona_df,
+        persona_name,
+        positive_features,
+        negative_features,
+        max_relative_time_increase=0.40,
+        include_baseline_in_median=True,
+    ):
+    """Plot persona scores per trip (OD pair).
+
+    Produces a per-OD summary and a matplotlib figure with the following series:
+    - best sampled route persona score (non-baseline)
+    - baseline persona score
+    - median persona score (including baseline by default)
+    - best persona score when restricting routes to the given max_relative_time_increase
+
+    Returns the summary DataFrame keyed by od_id.
+    """
+    # compute persona scores for all routes
+    scored_df = compute_persona_scores(
+        df=persona_df,
+        persona_name=persona_name,
+        positive_features=positive_features,
+        negative_features=negative_features,
+    )
+
+    # baseline persona scores per od
+    base_df = (
+        scored_df[scored_df["is_baseline"]][["od_id", f"{persona_name}_score"]]
+        .rename(columns={f"{persona_name}_score": "base_score"})
+    )
+
+    # best sampled (non-baseline) persona score per od
+    best_sampled_df = (
+        best_persona_routes_per_od(
+            scored_df=scored_df,
+            score_column=f"{persona_name}_score",
+            include_baseline=False,
+        )[["od_id", f"{persona_name}_score"]]
+        .rename(columns={f"{persona_name}_score": "best_sampled_score"})
+    )
+
+    # median persona score per od
+    if include_baseline_in_median:
+        median_series = scored_df.groupby("od_id")[f"{persona_name}_score"].median()
+    else:
+        median_series = (
+            scored_df[~scored_df["is_baseline"]].groupby("od_id")[f"{persona_name}_score"].median()
+        )
+
+    median_df = median_series.reset_index().rename(columns={f"{persona_name}_score": "median_score"})
+
+    # best persona score per od when accounting for max_relative_time_increase
+    try:
+        time_adj_best_df = evaluate_persona_time_adjusted(
+            persona_df=persona_df,
+            persona_name=persona_name,
+            positive_features=positive_features,
+            negative_features=negative_features,
+            max_relative_time_increase=max_relative_time_increase,
+        )[["od_id", f"{persona_name}_score"]].rename(columns={f"{persona_name}_score": "best_time_adjusted_score"})
+    except Exception:
+        # if time-adjusted evaluation fails for some reason, continue with NaNs
+        time_adj_best_df = pd.DataFrame(columns=["od_id", "best_time_adjusted_score"]) 
+
+    # merge all series into one summary table
+    summary_df = (
+        base_df
+        .merge(best_sampled_df, on="od_id", how="outer")
+        #.merge(median_df, on="od_id", how="outer")
+        .merge(time_adj_best_df, on="od_id", how="outer")
+        .sort_values("od_id")
+        .reset_index(drop=True)
+    )
+
+    # plotting
+    x = np.arange(0, len(summary_df))
+    fig, ax = plt.subplots(figsize=(10, 4))
+
+    ax.scatter(x, summary_df["best_sampled_score"], label="Best sampled", marker="o", color="tab:blue", alpha=0.8)
+    ax.scatter(x, summary_df["base_score"], label="Baseline", marker="x", color="tab:orange", alpha=0.9)
+    #ax.scatter(x, summary_df["median_score"], label=("Median" if include_baseline_in_median else "Median (sampled)"), marker="s", color="tab:green", alpha=0.85)
+    ax.scatter(x, summary_df["best_time_adjusted_score"], label=f"Best (<= {int(max_relative_time_increase*100)}% time increase)", marker="D", color="tab:red", alpha=0.9)
+
+    ax.set(
+        #title=f"{persona_name} scores per trip",
+        xlabel="trips",
+        ylabel=f"{persona_name} score",
+        ylim=(0.0, 1.0),
+    )
+
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend()
+
+    plt.tight_layout()
+    export_plot(fig, f"persona_{persona_name}_scores_per_trip")
+    plt.show()
+
+    # export the numeric summary as well
+    export_table(summary_df, f"persona_{persona_name}_scores_per_trip")
+
+    return summary_df
+
+
 def evaluate_persona_by_aggregated_score(
         persona_df,
         persona_name,
@@ -2494,7 +2598,16 @@ best_safe_routes_per_od_df = evaluate_persona_time_adjusted(
     persona_name="safe",
     positive_features=SAFE_POSITIVE_FEATURES,
     negative_features=SAFE_NEGATIVE_FEATURES,
-    max_relative_time_increase=0.50,
+    max_relative_time_increase=0.40,
+)
+
+# Plot persona scores per trip (safe)
+safe_scores_per_trip = plot_persona_scores_per_trip(
+    persona_df=persona_df,
+    persona_name="safe",
+    positive_features=SAFE_POSITIVE_FEATURES,
+    negative_features=SAFE_NEGATIVE_FEATURES,
+    max_relative_time_increase=0.40,
 )
 
 # %%
@@ -2503,23 +2616,24 @@ best_safe_routes_by_aggregated_score_df, safe_aggregated_scores = evaluate_perso
     persona_name="safe",
     positive_features=SAFE_POSITIVE_FEATURES,
     negative_features=SAFE_NEGATIVE_FEATURES,
-    max_relative_time_increase=0.50,
+    max_relative_time_increase=0.40,
 )
 
 # %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.3.3 Comfort
 
 
-# %% jupyter={"source_hidden": true}
+# %%
 COMFORT_POSITIVE_FEATURES = [
     "average_slope:moderate_down",
+    "surface:asphalt",
 ]
 
 COMFORT_NEGATIVE_FEATURES = [
-    "average_slope:moderate_up",
     "average_slope:steep_up",
+    "average_slope:steep_down",
     "surface:gravel",
-    "surface:gravel",
+    "surface:cobblestone",
 ]
 
 evaluate_persona(
@@ -2535,7 +2649,16 @@ best_comfort_routes_per_od_df = evaluate_persona_time_adjusted(
     persona_name="comfort",
     positive_features=COMFORT_POSITIVE_FEATURES,
     negative_features=COMFORT_NEGATIVE_FEATURES,
-    max_relative_time_increase=0.50,
+    max_relative_time_increase=0.40,
+)
+
+# Plot persona scores per trip (comfort)
+comfort_scores_per_trip = plot_persona_scores_per_trip(
+    persona_df=persona_df,
+    persona_name="comfort",
+    positive_features=COMFORT_POSITIVE_FEATURES,
+    negative_features=COMFORT_NEGATIVE_FEATURES,
+    max_relative_time_increase=0.40,
 )
 
 # %% [markdown] jp-MarkdownHeadingCollapsed=true
@@ -2566,7 +2689,16 @@ best_offroad_routes_per_od_df = evaluate_persona_time_adjusted(
     persona_name="offroad",
     positive_features=OFFROAD_POSITIVE_FEATURES,
     negative_features=OFFROAD_NEGATIVE_FEATURES,
-    max_relative_time_increase=0.50,
+    max_relative_time_increase=0.40,
+)
+
+# Plot persona scores per trip (offroad)
+offroad_scores_per_trip = plot_persona_scores_per_trip(
+    persona_df=persona_df,
+    persona_name="offroad",
+    positive_features=OFFROAD_POSITIVE_FEATURES,
+    negative_features=OFFROAD_NEGATIVE_FEATURES,
+    max_relative_time_increase=0.40,
 )
 
 
@@ -2604,6 +2736,8 @@ PERSONA_BEST_ROUTE_DFS = {
     "offroad": best_offroad_routes_per_od_df,
 }
 
+selected_od_ids = [20, 14, 12]
+
 for od_id in selected_od_ids:
     selected_sample_ids_by_persona = selected_persona_sample_ids_for_od(
         od_id=od_id,
@@ -2624,7 +2758,7 @@ for od_id in selected_od_ids:
         od_id=od_id,
         highlight_sample_ids=highlight_sample_ids,
         route_weight=5,
-        show_baseline=False,
+        show_baseline=True,
     )
 
     export_map(route_map, f"best_scored_routes_od{od_id}")
@@ -2635,3 +2769,342 @@ for od_id in selected_od_ids:
         if sample_id is not None:
             display(HTML(f"<h4>{persona_name.capitalize()} Persona Route</h4>"))
             show_route_summary(od_id=od_id, sample_id=sample_id)
+
+# %%
+show_route_summary(od_id=5, sample_id=5)
+
+# %%
+# %% [markdown]
+# ## 6.4 Parameter Distributions of Best Routing-Style Routes
+#
+# For each routing style and OD pair, select the highest-scoring route
+# that satisfies the travel-time constraint. Visualize the distribution
+# of the associated parameter values across all OD pairs.
+
+
+# %%
+BOXPLOT_MAX_RELATIVE_TIME_INCREASE = 0.40
+
+
+# %%
+def select_best_routes_for_parameter_boxplots(
+        persona_df,
+        persona_name,
+        positive_features,
+        negative_features,
+        max_relative_time_increase,
+):
+    """Select the best feasible route for each OD pair."""
+
+    scored_df = compute_persona_scores(
+        df=persona_df,
+        persona_name=persona_name,
+        positive_features=positive_features,
+        negative_features=negative_features,
+    )
+
+    candidate_routes_df = scored_df[
+        ~scored_df["is_baseline"]
+    ].copy()
+
+    candidate_routes_df = add_baseline_comparison(
+        best_routes_df=candidate_routes_df,
+        scored_df=scored_df,
+        persona_name=persona_name,
+    )
+
+    feasible_routes_df = candidate_routes_df[
+        candidate_routes_df["relative_time_change_to_base"]
+        <= max_relative_time_increase
+    ].copy()
+
+    best_routes_df = (
+        feasible_routes_df
+        .sort_values(
+            ["od_id", f"{persona_name}_score"],
+            ascending=[True, False],
+        )
+        .groupby("od_id")
+        .head(1)
+        .sort_values("od_id")
+        .reset_index(drop=True)
+    )
+
+    missing_od_ids = sorted(
+        set(scored_df["od_id"].unique())
+        - set(best_routes_df["od_id"].unique())
+    )
+
+    if missing_od_ids:
+        print(
+            f"Warning: no feasible {persona_name} route for OD pairs: "
+            f"{missing_od_ids}"
+        )
+
+    return best_routes_df
+
+
+# %%
+boxplot_safe_routes_df = select_best_routes_for_parameter_boxplots(
+    persona_df=persona_df,
+    persona_name="safe",
+    positive_features=SAFE_POSITIVE_FEATURES,
+    negative_features=SAFE_NEGATIVE_FEATURES,
+    max_relative_time_increase=BOXPLOT_MAX_RELATIVE_TIME_INCREASE,
+)
+
+boxplot_comfort_routes_df = select_best_routes_for_parameter_boxplots(
+    persona_df=persona_df,
+    persona_name="comfort",
+    positive_features=COMFORT_POSITIVE_FEATURES,
+    negative_features=COMFORT_NEGATIVE_FEATURES,
+    max_relative_time_increase=BOXPLOT_MAX_RELATIVE_TIME_INCREASE,
+)
+
+boxplot_offroad_routes_df = select_best_routes_for_parameter_boxplots(
+    persona_df=persona_df,
+    persona_name="offroad",
+    positive_features=OFFROAD_POSITIVE_FEATURES,
+    negative_features=OFFROAD_NEGATIVE_FEATURES,
+    max_relative_time_increase=BOXPLOT_MAX_RELATIVE_TIME_INCREASE,
+)
+
+BOXPLOT_ROUTES_BY_PERSONA = {
+    "Safe": boxplot_safe_routes_df,
+    "Comfort": boxplot_comfort_routes_df,
+    "Off-road": boxplot_offroad_routes_df,
+}
+
+for persona_name, routes_df in BOXPLOT_ROUTES_BY_PERSONA.items():
+    print(f"{persona_name}: {len(routes_df)} selected routes")
+
+
+# %%
+def build_parameter_distribution_summary(best_routes_by_persona):
+    """Calculate descriptive statistics for selected parameter values."""
+
+    summary_rows = []
+
+    for persona_name, routes_df in best_routes_by_persona.items():
+        for parameter in PARAMETER_COLUMNS:
+            parameter_values = routes_df[parameter].dropna()
+
+            q1 = parameter_values.quantile(0.25)
+            median = parameter_values.quantile(0.50)
+            q3 = parameter_values.quantile(0.75)
+
+            summary_rows.append({
+                "routing_style": persona_name,
+                "parameter": parameter,
+                "count": parameter_values.count(),
+                "mean": parameter_values.mean(),
+                "std": parameter_values.std(),
+                "min": parameter_values.min(),
+                "q1": q1,
+                "median": median,
+                "q3": q3,
+                "iqr": q3 - q1,
+                "max": parameter_values.max(),
+            })
+
+    return pd.DataFrame(summary_rows)
+
+
+parameter_distribution_summary_df = (
+    build_parameter_distribution_summary(
+        best_routes_by_persona=BOXPLOT_ROUTES_BY_PERSONA,
+    )
+)
+
+export_table(
+    parameter_distribution_summary_df,
+    "persona_best_parameter_distribution_summary",
+)
+
+display(
+    parameter_distribution_summary_df.style.format({
+        "mean": "{:.3f}",
+        "std": "{:.3f}",
+        "min": "{:.3f}",
+        "q1": "{:.3f}",
+        "median": "{:.3f}",
+        "q3": "{:.3f}",
+        "iqr": "{:.3f}",
+        "max": "{:.3f}",
+    })
+)
+
+
+# %%
+def plot_best_parameter_distributions(best_routes_by_persona):
+    """Plot parameter-value distributions across selected best routes."""
+
+    from matplotlib.lines import Line2D
+    from matplotlib.patches import Patch
+
+    parameter_order = PARAMETER_COLUMNS
+    positions = np.arange(1, len(parameter_order) + 1)
+
+    fig, axes = plt.subplots(
+        nrows=1,
+        ncols=len(best_routes_by_persona),
+        figsize=(18, 7),
+        sharex=True,
+        sharey=True,
+    )
+
+    if len(best_routes_by_persona) == 1:
+        axes = [axes]
+
+    persona_colors = {
+        "Safe": "tab:blue",
+        "Comfort": "tab:green",
+        "Off-road": "tab:orange",
+    }
+
+    sampling_q1 = THETA_MIN + 0.25 * (THETA_MAX - THETA_MIN)
+    sampling_q3 = THETA_MIN + 0.75 * (THETA_MAX - THETA_MIN)
+    sampling_midpoint = (THETA_MIN + THETA_MAX) / 2
+
+    for ax, (persona_name, routes_df) in zip(
+        axes,
+        best_routes_by_persona.items(),
+    ):
+        if routes_df.empty:
+            raise ValueError(
+                f"No selected routes available for {persona_name}."
+            )
+
+        parameter_values = [
+            routes_df[parameter].dropna().to_numpy()
+            for parameter in parameter_order
+        ]
+
+        # Interquartile range of the initial uniform sampling.
+        ax.axvspan(
+            sampling_q1,
+            sampling_q3,
+            color="grey",
+            alpha=0.10,
+            zorder=0,
+        )
+
+        # Neutral parameter configuration.
+        ax.axvline(
+            1.0,
+            color="black",
+            linestyle="--",
+            linewidth=1.2,
+            zorder=1,
+        )
+
+        # Midpoint of the sampled parameter interval.
+        ax.axvline(
+            sampling_midpoint,
+            color="grey",
+            linestyle=":",
+            linewidth=1.2,
+            zorder=1,
+        )
+
+        boxplot = ax.boxplot(
+            parameter_values,
+            positions=positions,
+            vert=False,
+            widths=0.65,
+            patch_artist=True,
+            showfliers=True,
+            medianprops={
+                "color": "black",
+                "linewidth": 1.5,
+            },
+            whiskerprops={
+                "linewidth": 1.0,
+            },
+            capprops={
+                "linewidth": 1.0,
+            },
+            flierprops={
+                "marker": "o",
+                "markersize": 3,
+                "markerfacecolor": "black",
+                "markeredgecolor": "black",
+                "alpha": 0.5,
+            },
+        )
+
+        color = persona_colors.get(persona_name, "tab:blue")
+
+        for box in boxplot["boxes"]:
+            box.set_facecolor(color)
+            box.set_alpha(0.65)
+
+        ax.set_title(
+            f"{persona_name}\n"
+            f"n = {len(routes_df)} trips"
+        )
+
+        ax.set_xlim(
+            THETA_MIN - 0.05,
+            THETA_MAX + 0.05,
+        )
+
+        ax.set_xlabel(r"Parameter value $\theta_k$")
+        ax.grid(axis="x", alpha=0.25)
+
+    axes[0].set_yticks(positions)
+    axes[0].set_yticklabels(parameter_order)
+    axes[0].invert_yaxis()
+
+    legend_handles = [
+        Line2D(
+            [0],
+            [0],
+            color="black",
+            linestyle="--",
+            linewidth=1.2,
+            label="Neutral value: 1.0",
+        ),
+        Line2D(
+            [0],
+            [0],
+            color="grey",
+            linestyle=":",
+            linewidth=1.2,
+            label=f"Sampling midpoint: {sampling_midpoint:.1f}",
+        ),
+        Patch(
+            facecolor="grey",
+            alpha=0.10,
+            label=(
+                "Sampling interquartile range: "
+                f"{sampling_q1:.2f}–{sampling_q3:.2f}"
+            ),
+        ),
+    ]
+
+    fig.legend(
+        handles=legend_handles,
+        loc="lower center",
+        ncol=3,
+        frameon=False,
+        bbox_to_anchor=(0.5, -0.02),
+    )
+
+    plt.tight_layout(
+        rect=[0, 0.05, 1, 1],
+    )
+
+    export_plot(
+        fig,
+        "persona_best_parameter_distributions",
+    )
+
+    plt.show()
+
+    return fig
+
+
+parameter_distribution_figure = plot_best_parameter_distributions(
+    best_routes_by_persona=BOXPLOT_ROUTES_BY_PERSONA,
+)
