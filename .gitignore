@@ -216,3 +216,5 @@ __marimo__/
 .streamlit/secrets.toml
 
 src/resources/gpx-routes/
+# Raw experiment data (pickles)
+src/raw_data/

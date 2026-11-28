@@ -33,7 +33,7 @@ from geopy.distance import geodesic
 from shapely.geometry import Point
 from scipy.stats import qmc
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # # 2. Configuration
 
 # %%
@@ -79,7 +79,7 @@ OD_DISTANCE_GROUPS = [
     },
 ]
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # ## 2.1 Export Configuration
 
 # %%
@@ -95,6 +95,13 @@ MAPS_DIR.mkdir(exist_ok=True)
 TABLES_DIR.mkdir(exist_ok=True)
 
 ENABLE_EXPORTS = True
+
+# Raw experiment data (routes, features, route geometries) is stored here after
+# the routing run. Set LOAD_RAW_DATA = True to skip the routing requests in
+# section 4.4 and load the stored data instead.
+RAW_DATA_DIR = Path("raw_data")
+RAW_DATA_DIR.mkdir(exist_ok=True)
+LOAD_RAW_DATA = False
 
 
 def export_plot(fig, filename, pdf=True):
@@ -117,7 +124,7 @@ def export_map(folium_map, filename):
     print(f"Exported map (HTML): {map_path}")
 
 
-def export_table(df, table_name, include_csv=True, include_latex=True):
+def export_table(df, table_name, include_csv=True, include_latex=True, float_format=None):
     """Export a DataFrame to CSV and LaTeX formats."""
     if not ENABLE_EXPORTS:
         return
@@ -130,7 +137,7 @@ def export_table(df, table_name, include_csv=True, include_latex=True):
     if include_latex:
         latex_path = TABLES_DIR / f"{table_name}.tex"
         with open(latex_path, "w") as f:
-            f.write(df.to_latex(index=False))
+            f.write(df.to_latex(index=False, float_format=float_format))
         print(f"Exported table (LaTeX): {latex_path}")
 
 
@@ -649,97 +656,111 @@ def get_route(origin, destination, theta):
 # ## 4.4 Route Generation
 
 # %%
-route_rows = []
-feature_rows = []
-route_records = []
+if not LOAD_RAW_DATA:
+    route_rows = []
+    feature_rows = []
+    route_records = []
 
-for od_id, od_pair in enumerate(od_pairs):
-    origin = point_to_lat_lon(od_pair["origin_point"])
-    destination = point_to_lat_lon(od_pair["destination_point"])
+    for od_id, od_pair in enumerate(od_pairs):
+        origin = point_to_lat_lon(od_pair["origin_point"])
+        destination = point_to_lat_lon(od_pair["destination_point"])
 
-    try:
-        base_route = get_route(
-            origin=origin,
-            destination=destination,
-            theta=BASE_THETA,
-        )
-
-        route_rows.append(
-            route_metric_row(
-                route=base_route,
-                od_id=od_id,
-                sample_id=BASE_SAMPLE_ID,
-                is_baseline=True,
-                theta=BASE_THETA,
-            )
-        )
-
-        feature_rows.extend(
-            route_features_long(
-                route=base_route,
-                od_id=od_id,
-                sample_id=BASE_SAMPLE_ID,
-                is_baseline=True,
-            )
-        )
-
-        route_records.append({
-            "od_id": od_id,
-            "sample_id": BASE_SAMPLE_ID,
-            "is_baseline": True,
-            "route": base_route,
-        })
-
-        for _, theta_row in theta_samples_df.iterrows():
-            sample_id = int(theta_row["sample_id"])
-
-            theta = {
-                parameter: theta_row[parameter]
-                for parameter in PARAMETER_COLUMNS
-            }
-
-            route = get_route(
+        try:
+            base_route = get_route(
                 origin=origin,
                 destination=destination,
-                theta=theta,
+                theta=BASE_THETA,
             )
 
             route_rows.append(
                 route_metric_row(
-                    route=route,
+                    route=base_route,
                     od_id=od_id,
-                    sample_id=sample_id,
-                    is_baseline=False,
-                    theta=theta,
+                    sample_id=BASE_SAMPLE_ID,
+                    is_baseline=True,
+                    theta=BASE_THETA,
                 )
             )
 
             feature_rows.extend(
                 route_features_long(
-                    route=route,
+                    route=base_route,
                     od_id=od_id,
-                    sample_id=sample_id,
-                    is_baseline=False,
+                    sample_id=BASE_SAMPLE_ID,
+                    is_baseline=True,
                 )
             )
 
             route_records.append({
                 "od_id": od_id,
-                "sample_id": sample_id,
-                "is_baseline": False,
-                "route": route,
+                "sample_id": BASE_SAMPLE_ID,
+                "is_baseline": True,
+                "route": base_route,
             })
 
-    except Exception as error:
-        print(f"Failed OD {od_id}: {error}")
+            for _, theta_row in theta_samples_df.iterrows():
+                sample_id = int(theta_row["sample_id"])
+
+                theta = {
+                    parameter: theta_row[parameter]
+                    for parameter in PARAMETER_COLUMNS
+                }
+
+                route = get_route(
+                    origin=origin,
+                    destination=destination,
+                    theta=theta,
+                )
+
+                route_rows.append(
+                    route_metric_row(
+                        route=route,
+                        od_id=od_id,
+                        sample_id=sample_id,
+                        is_baseline=False,
+                        theta=theta,
+                    )
+                )
+
+                feature_rows.extend(
+                    route_features_long(
+                        route=route,
+                        od_id=od_id,
+                        sample_id=sample_id,
+                        is_baseline=False,
+                    )
+                )
+
+                route_records.append({
+                    "od_id": od_id,
+                    "sample_id": sample_id,
+                    "is_baseline": False,
+                    "route": route,
+                })
+
+        except Exception as error:
+            print(f"Failed OD {od_id}: {error}")
 
 # %% [markdown] jp-MarkdownHeadingCollapsed=true
 # # 5. Result Tables
 
 # %%
-routes_df = pd.DataFrame(route_rows)
-features_df = pd.DataFrame(feature_rows)
-route_records_df = pd.DataFrame(route_records)
+if LOAD_RAW_DATA:
+    routes_df = pd.read_pickle(RAW_DATA_DIR / "routes_df.pkl")
+    features_df = pd.read_pickle(RAW_DATA_DIR / "features_df.pkl")
+    route_records_df = pd.read_pickle(RAW_DATA_DIR / "route_records_df.pkl")
+    print(f"Loaded raw data from {RAW_DATA_DIR}")
+else:
+    routes_df = pd.DataFrame(route_rows)
+    features_df = pd.DataFrame(feature_rows)
+    route_records_df = pd.DataFrame(route_records)
+
+    routes_df.to_pickle(RAW_DATA_DIR / "routes_df.pkl")
+    features_df.to_pickle(RAW_DATA_DIR / "features_df.pkl")
+    route_records_df.to_pickle(RAW_DATA_DIR / "route_records_df.pkl")
+    theta_samples_df.to_pickle(RAW_DATA_DIR / "theta_samples_df.pkl")
+    od_pairs_df.to_pickle(RAW_DATA_DIR / "od_pairs_df.pkl")
+    print(f"Saved raw data to {RAW_DATA_DIR}")
 
 # %%
 dataset_overview = pd.Series({
@@ -1929,6 +1950,13 @@ feature_variability_summary_df, feature_variability_od_df = feature_variability_
 
 feature_variability_summary_df.head(50).round(3)
 
+# %%
+export_table(
+    feature_variability_summary_df,
+    "feature_range_statistics",
+    float_format="%.3f",
+)
+
 
 # %% [markdown]
 # ## 6.3 Persona Scoring
@@ -2565,7 +2593,7 @@ def evaluate_persona_by_aggregated_score(
     return best_sample_routes_df, aggregated_scores
 
 
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.3.2 Safe
 
 
@@ -2661,7 +2689,7 @@ comfort_scores_per_trip = plot_persona_scores_per_trip(
     max_relative_time_increase=0.40,
 )
 
-# %% [markdown] jp-MarkdownHeadingCollapsed=true
+# %% [markdown]
 # ### 6.3.4 Offroad
 
 
@@ -2702,6 +2730,82 @@ offroad_scores_per_trip = plot_persona_scores_per_trip(
 )
 
 
+# %%
+PERSONA_DISPLAY_NAMES = {
+    "safe": "Safe",
+    "comfort": "Comfort",
+    "offroad": "Off-road",
+}
+
+PERSONA_FEATURES = {
+    "safe": (SAFE_POSITIVE_FEATURES, SAFE_NEGATIVE_FEATURES),
+    "comfort": (COMFORT_POSITIVE_FEATURES, COMFORT_NEGATIVE_FEATURES),
+    "offroad": (OFFROAD_POSITIVE_FEATURES, OFFROAD_NEGATIVE_FEATURES),
+}
+
+PERSONA_SCORES_PER_TRIP = {
+    "safe": safe_scores_per_trip,
+    "comfort": comfort_scores_per_trip,
+    "offroad": offroad_scores_per_trip,
+}
+
+# Mean scores across all trips (table "Average score increases to the base routes")
+persona_score_summary_df = pd.DataFrame([
+    {
+        "Routing style": PERSONA_DISPLAY_NAMES[persona_name],
+        "Mean baseline score": scores_df["base_score"].mean(),
+        "Mean best score": scores_df["best_sampled_score"].mean(),
+        "Mean increase": (scores_df["best_sampled_score"] - scores_df["base_score"]).mean(),
+        "Mean best score (time adj.)": scores_df["best_time_adjusted_score"].mean(),
+        "Mean increase (time adj.)": (scores_df["best_time_adjusted_score"] - scores_df["base_score"]).mean(),
+    }
+    for persona_name, scores_df in PERSONA_SCORES_PER_TRIP.items()
+])
+
+export_table(persona_score_summary_df, "persona_score_summary", float_format="%.3f")
+display(persona_score_summary_df.round(3))
+
+
+# %%
+def latex_escape(text):
+    return str(text).replace("_", r"\_")
+
+
+def routing_style_summary_latex(persona_features):
+    """Build the LaTeX table listing positive and negative features per routing style."""
+
+    def feature_cell(features):
+        rows = " \\\\\n".join(latex_escape(feature) for feature in features)
+        return "\\begin{tabular}[t]{@{}l@{}}\n" + rows + "\n\\end{tabular}"
+
+    lines = [
+        r"\begin{tabular}{p{3cm}p{6cm}p{6cm}}",
+        r"\hline",
+        r"\textbf{Routing Style} & \textbf{Positive Features} & \textbf{Negative Features} \\",
+        r"\hline",
+    ]
+
+    for persona_name, (positive_features, negative_features) in persona_features.items():
+        lines += [
+            "",
+            f"{PERSONA_DISPLAY_NAMES[persona_name]} &",
+            feature_cell(positive_features),
+            "&",
+            feature_cell(negative_features),
+            r"\\",
+            "",
+            r"\hline",
+        ]
+
+    lines.append(r"\end{tabular}")
+    return "\n".join(lines) + "\n"
+
+
+if ENABLE_EXPORTS:
+    routing_style_summary_path = TABLES_DIR / "routing_style_summary.tex"
+    routing_style_summary_path.write_text(routing_style_summary_latex(PERSONA_FEATURES))
+    print(f"Exported table (LaTeX): {routing_style_summary_path}")
+
 # %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ### 6.3.5 Show Persona Routes Across Selected Trips
 
@@ -2736,8 +2840,7 @@ PERSONA_BEST_ROUTE_DFS = {
     "offroad": best_offroad_routes_per_od_df,
 }
 
-selected_od_ids = [20, 14, 12]
-
+# selected_od_ids: top / middle / bottom trips by mean L1 distance (section 6.2.2)
 for od_id in selected_od_ids:
     selected_sample_ids_by_persona = selected_persona_sample_ids_for_od(
         od_id=od_id,
@@ -2774,7 +2877,7 @@ for od_id in selected_od_ids:
 show_route_summary(od_id=5, sample_id=5)
 
 # %%
-# %% [markdown]
+# %% [markdown] jp-MarkdownHeadingCollapsed=true
 # ## 6.4 Parameter Distributions of Best Routing-Style Routes
 #
 # For each routing style and OD pair, select the highest-scoring route
@@ -2875,8 +2978,8 @@ BOXPLOT_ROUTES_BY_PERSONA = {
     "Off-road": boxplot_offroad_routes_df,
 }
 
-for persona_name, routes_df in BOXPLOT_ROUTES_BY_PERSONA.items():
-    print(f"{persona_name}: {len(routes_df)} selected routes")
+for persona_name, persona_routes_df in BOXPLOT_ROUTES_BY_PERSONA.items():
+    print(f"{persona_name}: {len(persona_routes_df)} selected routes")
 
 
 # %%
@@ -2919,7 +3022,28 @@ parameter_distribution_summary_df = (
 export_table(
     parameter_distribution_summary_df,
     "persona_best_parameter_distribution_summary",
+    float_format="%.2f",
 )
+
+# Mean parameter values of the time-adjusted best routes per routing style
+# (table "Mean best parameters for each routing style")
+persona_best_mean_parameters_df = pd.DataFrame({
+    "Parameter": PARAMETER_COLUMNS,
+    **{
+        persona_name: [
+            persona_routes_df[parameter].mean()
+            for parameter in PARAMETER_COLUMNS
+        ]
+        for persona_name, persona_routes_df in BOXPLOT_ROUTES_BY_PERSONA.items()
+    },
+})
+
+export_table(
+    persona_best_mean_parameters_df,
+    "persona_best_mean_parameters_time_adjusted",
+    float_format="%.2f",
+)
+display(persona_best_mean_parameters_df.round(2))
 
 display(
     parameter_distribution_summary_df.style.format({
